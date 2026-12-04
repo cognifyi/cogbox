@@ -43,6 +43,15 @@ func BuildConfig(cfg *config.Config) (*configuration.Configuration, error) {
 		s3Params["encrypt"] = cfg.S3Encrypt
 		s3Params["secure"] = cfg.S3Secure
 		builder.WithS3Storage(cfg.S3Region, cfg.S3Bucket, s3Params)
+	case "gcs":
+		gcsParams := make(map[string]interface{})
+		if cfg.GCSRootDirectory != "" {
+			gcsParams["rootdirectory"] = cfg.GCSRootDirectory
+		}
+		if cfg.GCSKeyfile != "" {
+			gcsParams["keyfile"] = cfg.GCSKeyfile
+		}
+		builder.WithGCSStorage(cfg.GCSBucket, gcsParams)
 	}
 
 	if cfg.StorageDeleteEnable {
@@ -149,6 +158,19 @@ func (cb *ConfigBuilder) WithS3Storage(region, bucket string, params map[string]
 		s3Params[k] = v
 	}
 	cb.config.Storage["s3"] = s3Params
+	return cb
+}
+
+// WithGCSStorage configures native GCS storage
+func (cb *ConfigBuilder) WithGCSStorage(bucket string, params map[string]interface{}) *ConfigBuilder {
+	gcsParams := configuration.Parameters{
+		"bucket": bucket,
+	}
+	// Merge additional params
+	for k, v := range params {
+		gcsParams[k] = v
+	}
+	cb.config.Storage["gcs"] = gcsParams
 	return cb
 }
 

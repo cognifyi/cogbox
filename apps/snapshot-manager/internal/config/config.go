@@ -43,6 +43,15 @@ type Config struct {
 	S3Secure         bool   `envconfig:"SNAPSHOT_MANAGER_STORAGE_S3_SECURE" default:"true"`
 	S3RootDirectory  string `envconfig:"SNAPSHOT_MANAGER_STORAGE_S3_ROOTDIRECTORY"`
 
+	// GCS storage configuration (native driver). Prefer over S3-compat
+	// for GCS buckets: the S3 driver always sends x-amz-acl, which GCS
+	// rejects with 400 InvalidArgument on uniform-access buckets.
+	// Keyfile is optional; without it the driver falls back to
+	// Application Default Credentials (e.g. GKE workload identity).
+	GCSBucket        string `envconfig:"SNAPSHOT_MANAGER_STORAGE_GCS_BUCKET"`
+	GCSRootDirectory string `envconfig:"SNAPSHOT_MANAGER_STORAGE_GCS_ROOTDIRECTORY"`
+	GCSKeyfile       string `envconfig:"SNAPSHOT_MANAGER_STORAGE_GCS_KEYFILE"`
+
 	// TLS configuration
 	TLSCertificate string `envconfig:"SNAPSHOT_MANAGER_HTTP_TLS_CERTIFICATE"`
 	TLSKey         string `envconfig:"SNAPSHOT_MANAGER_HTTP_TLS_KEY"`
@@ -77,6 +86,10 @@ func (c *Config) Validate() error {
 	case "s3":
 		if c.S3Region == "" || c.S3Bucket == "" {
 			return fmt.Errorf("S3 storage requires SNAPSHOT_MANAGER_STORAGE_S3_REGION and SNAPSHOT_MANAGER_STORAGE_S3_BUCKET")
+		}
+	case "gcs":
+		if c.GCSBucket == "" {
+			return fmt.Errorf("GCS storage requires SNAPSHOT_MANAGER_STORAGE_GCS_BUCKET")
 		}
 	default:
 		return fmt.Errorf("unsupported storage driver: %s", c.StorageDriver)

@@ -18,6 +18,7 @@ import (
 	_ "github.com/distribution/distribution/v3/registry/auth/htpasswd"
 	"github.com/distribution/distribution/v3/registry/handlers"
 	_ "github.com/distribution/distribution/v3/registry/storage/driver/filesystem"
+	_ "github.com/distribution/distribution/v3/registry/storage/driver/gcs"
 	_ "github.com/distribution/distribution/v3/registry/storage/driver/s3-aws"
 )
 
@@ -135,6 +136,10 @@ func (s *Server) getStorageInfo() map[string]interface{} {
 				if region, ok := params["region"].(string); ok {
 					info["region"] = region
 				}
+				if bucket, ok := params["bucket"].(string); ok {
+					info["bucket"] = bucket
+				}
+			case "gcs":
 				if bucket, ok := params["bucket"].(string); ok {
 					info["bucket"] = bucket
 				}
