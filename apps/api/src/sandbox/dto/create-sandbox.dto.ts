@@ -20,6 +20,7 @@ import {
 import { Transform, Type } from 'class-transformer'
 import { ApiPropertyOptional, ApiSchema } from '@nestjs/swagger'
 import { SandboxVolume } from './sandbox.dto'
+import { EgressPolicyDto } from './egress-policy.dto'
 import { CreateBuildInfoDto } from './create-build-info.dto'
 import { IsSafeDisplayString } from '../../common/validators'
 import { GpuType } from '../enums/gpu-type.enum'
@@ -102,6 +103,17 @@ export class CreateSandboxDto {
   @IsOptional()
   @IsString()
   domainAllowList?: string
+
+  @ApiPropertyOptional({
+    description:
+      'Per-sandbox egress policy. Enforced only when the runner has egress enforcement enabled. ' +
+      'When set it takes precedence over networkBlockAll, networkAllowList and domainAllowList.',
+    type: EgressPolicyDto,
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => EgressPolicyDto)
+  egressPolicy?: EgressPolicyDto
 
   @ApiPropertyOptional({
     description: 'The target (region) where the sandbox will be created',

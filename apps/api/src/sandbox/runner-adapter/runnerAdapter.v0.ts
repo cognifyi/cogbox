@@ -41,6 +41,15 @@ import { DockerRegistry } from '../../docker-registry/entities/docker-registry.e
 import { SandboxState } from '../enums/sandbox-state.enum'
 import { BackupState } from '../enums/backup-state.enum'
 import { RunnerApiError } from '../errors/runner-api-error'
+import type { EgressPolicyDto } from '../dto/egress-policy.dto'
+
+// The generated runner client types lag the runner API until the client is
+// regenerated from the updated Go swagger annotations. Intersect the generated
+// DTO types with the field so it is sent without hand-editing generated files.
+// Older v0 runners ignore unknown JSON fields.
+type CreateSandboxDTOWithEgressPolicy = CreateSandboxDTO & { egressPolicy?: EgressPolicyDto }
+type UpdateNetworkSettingsDTOWithEgressPolicy = UpdateNetworkSettingsDTO & { egressPolicy?: EgressPolicyDto }
+type RecoverSandboxDTOWithEgressPolicy = RecoverSandboxDTO & { egressPolicy?: EgressPolicyDto }
 
 const isDebugEnabled = process.env.DEBUG === 'true'
 
@@ -197,7 +206,7 @@ export class RunnerAdapterV0 implements RunnerAdapter {
     otelEndpoint?: string,
     skipStart?: boolean,
   ): Promise<StartSandboxResponse | undefined> {
-    const createSandboxDto: CreateSandboxDTO = {
+    const createSandboxDto: CreateSandboxDTOWithEgressPolicy = {
       id: sandbox.id,
       name: sandbox.name,
       userId: sandbox.organizationId,
@@ -225,6 +234,7 @@ export class RunnerAdapterV0 implements RunnerAdapter {
       networkBlockAll: sandbox.networkBlockAll,
       networkAllowList: sandbox.networkAllowList,
       domainAllowList: sandbox.domainAllowList,
+      egressPolicy: sandbox.egressPolicy ?? undefined,
       metadata: metadata,
       authToken: sandbox.authToken,
       otelEndpoint,
@@ -414,12 +424,14 @@ export class RunnerAdapterV0 implements RunnerAdapter {
     networkAllowList?: string,
     networkLimitEgress?: boolean,
     domainAllowList?: string,
+    egressPolicy?: EgressPolicyDto,
   ): Promise<void> {
-    const updateNetworkSettingsDto: UpdateNetworkSettingsDTO = {
+    const updateNetworkSettingsDto: UpdateNetworkSettingsDTOWithEgressPolicy = {
       networkBlockAll: networkBlockAll,
       networkAllowList: networkAllowList,
       networkLimitEgress: networkLimitEgress,
       domainAllowList: domainAllowList,
+      egressPolicy: egressPolicy,
     }
 
     await this.sandboxApiClient.updateNetworkSettings(sandboxId, updateNetworkSettingsDto)
@@ -471,7 +483,7 @@ export class RunnerAdapterV0 implements RunnerAdapter {
 
   // skipStart is a v2-only signal (carried in the job payload); v0's sync API has no equivalent.
   async recoverSandbox(sandbox: Sandbox, registry?: DockerRegistry, _skipStart?: boolean): Promise<void> {
-    const recoverSandboxDTO: RecoverSandboxDTO = {
+    const recoverSandboxDTO: RecoverSandboxDTOWithEgressPolicy = {
       userId: sandbox.organizationId,
       snapshot: sandbox.snapshot,
       osUser: sandbox.osUser,
@@ -487,6 +499,7 @@ export class RunnerAdapterV0 implements RunnerAdapter {
       })),
       networkBlockAll: sandbox.networkBlockAll,
       networkAllowList: sandbox.networkAllowList,
+      egressPolicy: sandbox.egressPolicy ?? undefined,
       errorReason: sandbox.errorReason,
       backupErrorReason: sandbox.backupErrorReason,
       registry: registry
