@@ -23,6 +23,7 @@ import { GpuType } from '../enums/gpu-type.enum'
 import { BackupState } from '../enums/backup-state.enum'
 import { v4 as uuidv4 } from 'uuid'
 import { SandboxVolume } from '../dto/sandbox.dto'
+import type { EgressPolicyDto } from '../dto/egress-policy.dto'
 import { BuildInfo } from './build-info.entity'
 import { nanoid } from 'nanoid'
 import { SandboxLastActivity } from './sandbox-last-activity.entity'
@@ -134,6 +135,9 @@ export class Sandbox {
 
   @Column({ nullable: true })
   domainAllowList?: string
+
+  @Column({ type: 'jsonb', nullable: true })
+  egressPolicy?: EgressPolicyDto | null
 
   @Column('jsonb', { nullable: true })
   labels: { [key: string]: string }

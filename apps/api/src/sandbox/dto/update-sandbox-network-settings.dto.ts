@@ -4,8 +4,10 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 
-import { IsString, IsBoolean, ValidateIf } from 'class-validator'
+import { IsString, IsBoolean, ValidateIf, ValidateNested } from 'class-validator'
+import { Type } from 'class-transformer'
 import { ApiPropertyOptional, ApiSchema } from '@nestjs/swagger'
+import { EgressPolicyDto } from './egress-policy.dto'
 
 @ApiSchema({ name: 'UpdateSandboxNetworkSettings' })
 export class UpdateSandboxNetworkSettingsDto {
@@ -32,4 +34,17 @@ export class UpdateSandboxNetworkSettingsDto {
   @ValidateIf((_, value) => value !== undefined)
   @IsString()
   domainAllowList?: string
+
+  @ApiPropertyOptional({
+    description:
+      'Per-sandbox egress policy. Enforced only when the runner has egress enforcement enabled. ' +
+      'When set it takes precedence over networkBlockAll, networkAllowList and domainAllowList, so they cannot be ' +
+      'changed in the same request; send null to drop the policy and fall back to the legacy fields.',
+    type: EgressPolicyDto,
+    nullable: true,
+  })
+  @ValidateIf((_, value) => value !== undefined && value !== null)
+  @ValidateNested()
+  @Type(() => EgressPolicyDto)
+  egressPolicy?: EgressPolicyDto | null
 }

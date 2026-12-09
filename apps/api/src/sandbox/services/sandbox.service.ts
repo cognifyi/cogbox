@@ -19,6 +19,7 @@ import { Not, Repository, LessThan, In, JsonContains, FindOptionsWhere, ILike } 
 import { Sandbox } from '../entities/sandbox.entity'
 import { SandboxFork } from '../entities/sandbox-fork.entity'
 import { CreateSandboxDto } from '../dto/create-sandbox.dto'
+import { EgressPolicyDto, EgressPolicyMode, EgressPolicyRuleDto, EgressRuleKind } from '../dto/egress-policy.dto'
 import { CreateSandboxSnapshotDto } from '../dto/create-sandbox-snapshot.dto'
 import { ForkSandboxDto } from '../dto/fork-sandbox.dto'
 import { ResizeSandboxDto } from '../dto/resize-sandbox.dto'
@@ -661,6 +662,10 @@ export class SandboxService {
         sandbox.domainAllowList = this.resolveDomainAllowList(createSandboxDto.domainAllowList)
       }
 
+      if (createSandboxDto.egressPolicy !== undefined) {
+        sandbox.egressPolicy = createSandboxDto.egressPolicy
+      }
+
       if (createSandboxDto.autoStopInterval !== undefined) {
         sandbox.autoStopInterval = this.resolveAutoStopInterval(createSandboxDto.autoStopInterval)
       }
@@ -806,6 +811,10 @@ export class SandboxService {
       updateData.domainAllowList = this.resolveDomainAllowList(createSandboxDto.domainAllowList)
     }
 
+    if (createSandboxDto.egressPolicy !== undefined) {
+      updateData.egressPolicy = createSandboxDto.egressPolicy
+    }
+
     if (!warmPoolSandbox.runnerId) {
       throw new SandboxError('Runner not found for warm pool sandbox')
     }
@@ -814,6 +823,7 @@ export class SandboxService {
       createSandboxDto.networkBlockAll !== undefined ||
       createSandboxDto.networkAllowList !== undefined ||
       createSandboxDto.domainAllowList !== undefined ||
+      createSandboxDto.egressPolicy !== undefined ||
       organization.sandboxLimitedNetworkEgress
     ) {
       const runner = await this.runnerService.findOneOrFail(warmPoolSandbox.runnerId)
@@ -824,6 +834,7 @@ export class SandboxService {
         createSandboxDto.networkAllowList,
         organization.sandboxLimitedNetworkEgress,
         updateData.domainAllowList ?? undefined,
+        updateData.egressPolicy ?? warmPoolSandbox.egressPolicy ?? undefined,
       )
     }
 
@@ -930,6 +941,10 @@ export class SandboxService {
 
       if (createSandboxDto.domainAllowList !== undefined) {
         sandbox.domainAllowList = this.resolveDomainAllowList(createSandboxDto.domainAllowList)
+      }
+
+      if (createSandboxDto.egressPolicy !== undefined) {
+        sandbox.egressPolicy = createSandboxDto.egressPolicy
       }
 
       if (createSandboxDto.autoStopInterval !== undefined) {
@@ -1139,6 +1154,7 @@ export class SandboxService {
       forkedSandbox.volumes = sourceSandbox.volumes?.map((volume) => ({ ...volume }))
       forkedSandbox.networkBlockAll = sourceSandbox.networkBlockAll
       forkedSandbox.networkAllowList = sourceSandbox.networkAllowList
+      forkedSandbox.egressPolicy = sourceSandbox.egressPolicy
       forkedSandbox.runnerId = sourceSandbox.runnerId
       forkedSandbox.pending = true
       forkedSandbox.state = SandboxState.CREATING
@@ -3071,6 +3087,7 @@ export class SandboxService {
     networkAllowList?: string,
     domainAllowList?: string,
     organizationId?: string,
+    egressPolicy?: EgressPolicyDto | null,
   ): Promise<Sandbox> {
     const sandbox = await this.findOneByIdOrName(sandboxIdOrName, organizationId)
 
@@ -3078,6 +3095,26 @@ export class SandboxService {
     let effectiveNetworkBlockAll = sandbox.networkBlockAll
     let effectiveNetworkAllowList = sandbox.networkAllowList
     let effectiveDomainAllowList = sandbox.domainAllowList
+
+    const legacyNetworkFieldsProvided =
+      networkBlockAll !== undefined || networkAllowList !== undefined || domainAllowList !== undefined
+
+    if (egressPolicy != null && legacyNetworkFieldsProvided) {
+      throw new BadRequestError(
+        'egressPolicy cannot be combined with networkBlockAll, networkAllowList or domainAllowList in one request',
+      )
+    }
+    if (egressPolicy === undefined && legacyNetworkFieldsProvided && sandbox.egressPolicy) {
+      // The runner gives an explicit policy precedence over the legacy fields,
+      // so accepting this update would report a network state that is not real.
+      throw new BadRequestError(
+        'This sandbox has an egressPolicy; update egressPolicy instead of the legacy network fields',
+      )
+    }
+
+    if (egressPolicy !== undefined) {
+      updateData.egressPolicy = egressPolicy
+    }
 
     if (domainAllowList !== undefined) {
       if (domainAllowList.trim() === '') {
@@ -3114,6 +3151,21 @@ export class SandboxService {
       effectiveNetworkAllowList = null
     }
 
+    let runnerEgressPolicy: EgressPolicyDto | undefined
+    if (egressPolicy === null) {
+      // Clearing the policy has to reach the runner as an explicit policy: it
+      // cannot tell "removed" from "unchanged" otherwise.
+      runnerEgressPolicy = this.egressPolicyFromLegacy(
+        effectiveNetworkBlockAll,
+        effectiveNetworkAllowList,
+        effectiveDomainAllowList,
+      )
+    } else if (egressPolicy !== undefined) {
+      runnerEgressPolicy = egressPolicy
+    } else {
+      runnerEgressPolicy = sandbox.egressPolicy ?? undefined
+    }
+
     // Update network settings on the runner
     if (sandbox.runnerId) {
       const runner = await this.runnerService.findOne(sandbox.runnerId)
@@ -3125,6 +3177,7 @@ export class SandboxService {
           effectiveNetworkAllowList ?? undefined,
           undefined,
           effectiveDomainAllowList ?? undefined,
+          runnerEgressPolicy,
         )
       }
     }
@@ -3308,6 +3361,42 @@ export class SandboxService {
     }
 
     return Math.min(autoArchiveInterval, maxAutoArchiveInterval)
+  }
+
+  // Mirrors the runner's legacy mapping (apps/runner/pkg/egress/policy.go):
+  // blockAll wins, then the allow lists, otherwise the sandbox is unrestricted.
+  // Needed when an explicit egressPolicy is cleared, because the runner cannot
+  // distinguish "policy removed" from "policy unchanged" on its own.
+  private egressPolicyFromLegacy(
+    networkBlockAll: boolean | null | undefined,
+    networkAllowList: string | null | undefined,
+    domainAllowList: string | null | undefined,
+  ): EgressPolicyDto {
+    if (networkBlockAll === true) {
+      return { mode: EgressPolicyMode.DENY, rules: [] }
+    }
+
+    const rules: EgressPolicyRuleDto[] = []
+    for (const cidr of (networkAllowList ?? '').split(',').map((item) => item.trim())) {
+      if (cidr) {
+        rules.push({ kind: EgressRuleKind.CIDR, pattern: cidr })
+      }
+    }
+    for (const domain of (domainAllowList ?? '').split(',').map((item) => item.trim())) {
+      if (!domain) {
+        continue
+      }
+      if (domain.startsWith('*.')) {
+        rules.push({ kind: EgressRuleKind.DOMAIN_SUFFIX, pattern: domain.slice(2) })
+      } else {
+        rules.push({ kind: EgressRuleKind.DOMAIN, pattern: domain })
+      }
+    }
+
+    if (rules.length > 0) {
+      return { mode: EgressPolicyMode.ALLOWLIST, rules }
+    }
+    return { mode: EgressPolicyMode.ALLOW_ALL, rules: [] }
   }
 
   private resolveNetworkAllowList(networkAllowList: string): string {

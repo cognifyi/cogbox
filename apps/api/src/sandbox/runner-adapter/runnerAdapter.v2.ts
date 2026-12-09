@@ -44,6 +44,14 @@ import {
   RecoverSandboxDTO,
 } from '@cogbox/runner-api-client'
 import { SnapshotStateError } from '../errors/snapshot-state-error'
+import type { EgressPolicyDto } from '../dto/egress-policy.dto'
+
+// The generated runner client types lag the runner API until the client is
+// regenerated from the updated Go swagger annotations. Intersect the generated
+// DTO types with the field so it is sent without hand-editing generated files.
+type CreateSandboxDTOWithEgressPolicy = CreateSandboxDTO & { egressPolicy?: EgressPolicyDto }
+type UpdateNetworkSettingsDTOWithEgressPolicy = UpdateNetworkSettingsDTO & { egressPolicy?: EgressPolicyDto }
+type RecoverSandboxDTOWithEgressPolicy = RecoverSandboxDTO & { egressPolicy?: EgressPolicyDto }
 
 /**
  * RunnerAdapterV2 implements RunnerAdapter for v2 runners.
@@ -158,7 +166,7 @@ export class RunnerAdapterV2 implements RunnerAdapter {
     otelEndpoint?: string,
     skipStart?: boolean,
   ): Promise<StartSandboxResponse | undefined> {
-    const payload: CreateSandboxDTO = {
+    const payload: CreateSandboxDTOWithEgressPolicy = {
       id: sandbox.id,
       name: sandbox.name,
       userId: sandbox.organizationId,
@@ -186,6 +194,7 @@ export class RunnerAdapterV2 implements RunnerAdapter {
       networkBlockAll: sandbox.networkBlockAll,
       networkAllowList: sandbox.networkAllowList,
       domainAllowList: sandbox.domainAllowList,
+      egressPolicy: sandbox.egressPolicy ?? undefined,
       metadata: metadata,
       authToken: sandbox.authToken,
       otelEndpoint: otelEndpoint,
@@ -242,7 +251,7 @@ export class RunnerAdapterV2 implements RunnerAdapter {
   }
 
   async recoverSandbox(sandbox: Sandbox, registry?: DockerRegistry, skipStart = false): Promise<void> {
-    const recoverSandboxDTO: RecoverSandboxDTO = {
+    const recoverSandboxDTO: RecoverSandboxDTOWithEgressPolicy = {
       userId: sandbox.organizationId,
       snapshot: sandbox.snapshot,
       osUser: sandbox.osUser,
@@ -258,6 +267,7 @@ export class RunnerAdapterV2 implements RunnerAdapter {
       })),
       networkBlockAll: sandbox.networkBlockAll,
       networkAllowList: sandbox.networkAllowList,
+      egressPolicy: sandbox.egressPolicy ?? undefined,
       errorReason: sandbox.errorReason,
       backupErrorReason: sandbox.backupErrorReason,
       registry: registry
@@ -533,12 +543,14 @@ export class RunnerAdapterV2 implements RunnerAdapter {
     networkAllowList?: string,
     networkLimitEgress?: boolean,
     domainAllowList?: string,
+    egressPolicy?: EgressPolicyDto,
   ): Promise<void> {
-    const payload: UpdateNetworkSettingsDTO = {
+    const payload: UpdateNetworkSettingsDTOWithEgressPolicy = {
       networkBlockAll: networkBlockAll,
       networkAllowList: networkAllowList,
       networkLimitEgress: networkLimitEgress,
       domainAllowList: domainAllowList,
+      egressPolicy: egressPolicy,
     }
 
     await this.jobService.createJob(

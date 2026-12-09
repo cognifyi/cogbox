@@ -16,6 +16,7 @@ import { SandboxState } from '../enums/sandbox-state.enum'
 import { SandboxClass } from '../enums/sandbox-class.enum'
 import { BackupState } from '../enums/backup-state.enum'
 import { RunnerServiceInfo } from '../common/runner-service-info'
+import type { EgressPolicyDto } from '../dto/egress-policy.dto'
 
 export interface RunnerSandboxInfo {
   state: SandboxState
@@ -124,6 +125,7 @@ export interface RunnerAdapter {
     networkAllowList?: string,
     networkLimitEgress?: boolean,
     domainAllowList?: string,
+    egressPolicy?: EgressPolicyDto,
   ): Promise<void>
 
   forkSandbox(sourceSandboxId: string, newSandboxId: string): Promise<void>

@@ -13,6 +13,7 @@ import { SandboxDesiredState } from '../enums/sandbox-desired-state.enum'
 import { BuildInfoDto } from './build-info.dto'
 import { SandboxClass } from '../enums/sandbox-class.enum'
 import { GpuType } from '../enums/gpu-type.enum'
+import { EgressPolicyDto } from './egress-policy.dto'
 
 @ApiSchema({ name: 'SandboxVolume' })
 export class SandboxVolume {
@@ -115,6 +116,13 @@ export class SandboxDto {
     example: 'example.com,*.cogbox.pazity.com',
   })
   domainAllowList?: string
+
+  @ApiPropertyOptional({
+    description: 'Per-sandbox egress policy. Enforced only when the runner has egress enforcement enabled.',
+    type: EgressPolicyDto,
+    required: false,
+  })
+  egressPolicy?: EgressPolicyDto
 
   @ApiProperty({
     description: 'The target environment for the sandbox',
@@ -336,6 +344,7 @@ export class SandboxDto {
       networkBlockAll: sandbox.networkBlockAll,
       networkAllowList: sandbox.networkAllowList,
       domainAllowList: sandbox.domainAllowList,
+      egressPolicy: sandbox.egressPolicy ?? undefined,
       labels: sandbox.labels,
       volumes: sandbox.volumes,
       state: this.getSandboxState(sandbox),

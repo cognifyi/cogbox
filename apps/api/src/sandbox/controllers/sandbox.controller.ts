@@ -271,6 +271,7 @@ export class SandboxController {
         networkBlockAll: req.body?.networkBlockAll,
         networkAllowList: req.body?.networkAllowList,
         domainAllowList: req.body?.domainAllowList,
+        egressPolicy: req.body?.egressPolicy,
         linkedSandbox: req.body?.linkedSandbox,
       }),
     },
@@ -1100,6 +1101,7 @@ export class SandboxController {
         networkBlockAll: req.body?.networkBlockAll,
         networkAllowList: req.body?.networkAllowList,
         domainAllowList: req.body?.domainAllowList,
+        egressPolicy: req.body?.egressPolicy,
       }),
     },
   })
@@ -1116,9 +1118,12 @@ export class SandboxController {
     if (
       networkSettings.networkBlockAll === undefined &&
       networkSettings.networkAllowList === undefined &&
-      networkSettings.domainAllowList === undefined
+      networkSettings.domainAllowList === undefined &&
+      networkSettings.egressPolicy === undefined
     ) {
-      throw new BadRequestError('At least one of networkBlockAll, networkAllowList or domainAllowList must be provided')
+      throw new BadRequestError(
+        'At least one of networkBlockAll, networkAllowList, domainAllowList or egressPolicy must be provided',
+      )
     }
     const sandbox = await this.sandboxService.updateNetworkSettings(
       sandboxIdOrName,
@@ -1126,6 +1131,7 @@ export class SandboxController {
       networkSettings.networkAllowList,
       networkSettings.domainAllowList,
       authContext.organizationId,
+      networkSettings.egressPolicy,
     )
     return this.sandboxService.toSandboxDto(sandbox)
   }
