@@ -33,17 +33,9 @@ const MaxRules = 16
 // to one `-m multiport --dports` match.
 const MaxPortsPerRule = 15
 
-// Domain/suffix rules are enforced by the DNS/SNI proxy introduced in a
-// follow-up task. Until then they fail closed instead of being silently ignored.
-const ErrDomainSuffixUnsupported = "domain_suffix policies require EGRESS_ENFORCEMENT=shared with the egress proxy (not available in this build)"
-
-// The future DNS/SNI proxy only forwards TCP 80/443; any other port must use a
-// cidr rule.
+// Domain/suffix rules are enforced by the transparent egress proxy; any other
+// port must use a cidr rule.
 const ErrDomainPortsUnsupported = "domain rules support ports 80/443 only; use a cidr rule for other ports"
-
-// Resolver resolves a hostname to IPv4 addresses. It is injectable so the
-// compiler and manager can be tested without DNS.
-type Resolver func(host string) ([]string, error)
 
 // LegacyPolicy carries the pre-existing network fields that the runner still
 // accepts when EgressPolicy is absent.
@@ -139,15 +131,14 @@ func validateRule(rule dto.EgressRuleDTO) error {
 			return fmt.Errorf("cidr %q is not IPv4", rule.Pattern)
 		}
 	case KindDomainSuffix:
+		if !validHostname(strings.TrimPrefix(rule.Pattern, "*.")) {
+			return fmt.Errorf("invalid domain %q", rule.Pattern)
+		}
 		if err := validateDomainPorts(rule.Ports); err != nil {
 			return err
 		}
-		return fmt.Errorf("%s", ErrDomainSuffixUnsupported)
 	case KindDomain:
-		if _, ok := strings.CutPrefix(rule.Pattern, "*."); ok {
-			return fmt.Errorf("%s", ErrDomainSuffixUnsupported)
-		}
-		if !validHostname(rule.Pattern) {
+		if !validHostname(strings.TrimPrefix(rule.Pattern, "*.")) {
 			return fmt.Errorf("invalid domain %q", rule.Pattern)
 		}
 		if err := validateDomainPorts(rule.Ports); err != nil {
@@ -165,18 +156,16 @@ func validateRule(rule dto.EgressRuleDTO) error {
 	return nil
 }
 
-// Compile validates a policy, resolves domain rules to /32s and produces a
-// netrules.EgressPlan. Unresolvable allowlisted domains are a hard error so a
-// misconfigured policy fails closed.
-func Compile(policy *dto.EgressPolicyDTO, resolver Resolver) (netrules.EgressPlan, error) {
+// Compile validates a policy and produces a netrules.EgressPlan. CIDR rules are
+// enforced by iptables; domain and domain_suffix rules become HostRules that the
+// transparent egress proxy enforces. A "*.example.com" domain rule normalizes to
+// a domain_suffix rule.
+func Compile(policy *dto.EgressPolicyDTO) (netrules.EgressPlan, error) {
 	if policy == nil {
 		return netrules.EgressPlan{Mode: netrules.EgressModeDeny}, nil
 	}
 	if err := Validate(policy); err != nil {
 		return netrules.EgressPlan{}, err
-	}
-	if resolver == nil {
-		resolver = DefaultResolver
 	}
 
 	switch policy.Mode {
@@ -198,7 +187,18 @@ func Compile(policy *dto.EgressPolicyDTO, resolver Resolver) (netrules.EgressPla
 			return
 		}
 		seen[key] = struct{}{}
-		plan.Rules = append(plan.Rules, netrules.EgressRuleSpec{Dst: dst, Ports: ports})
+		plan.Rules = append(plan.Rules, netrules.EgressRuleSpec{Dst: dst, Ports: clonePorts(ports)})
+	}
+
+	seenHosts := make(map[string]struct{})
+
+	addHostRule := func(kind, pattern string, ports []int) {
+		key := fmt.Sprintf("%s|%s|%v", kind, pattern, ports)
+		if _, exists := seenHosts[key]; exists {
+			return
+		}
+		seenHosts[key] = struct{}{}
+		plan.HostRules = append(plan.HostRules, netrules.EgressHostRule{Kind: kind, Pattern: pattern, Ports: clonePorts(ports)})
 	}
 
 	for _, rule := range policy.Rules {
@@ -209,23 +209,14 @@ func Compile(policy *dto.EgressPolicyDTO, resolver Resolver) (netrules.EgressPla
 				return netrules.EgressPlan{}, err
 			}
 			addRule(ipNet.String(), rule.Ports)
-		case KindDomain:
-			ips, err := resolver(rule.Pattern)
-			if err != nil {
-				return netrules.EgressPlan{}, fmt.Errorf("resolve domain %q: %w", rule.Pattern, err)
+		case KindDomain, KindDomainSuffix:
+			kind := rule.Kind
+			pattern := strings.ToLower(strings.TrimSuffix(rule.Pattern, "."))
+			if suffix, ok := strings.CutPrefix(pattern, "*."); ok {
+				kind = KindDomainSuffix
+				pattern = suffix
 			}
-			var resolved int
-			for _, raw := range ips {
-				ip := net.ParseIP(raw)
-				if ip == nil || ip.To4() == nil {
-					continue
-				}
-				resolved++
-				addRule(ip.To4().String()+"/32", rule.Ports)
-			}
-			if resolved == 0 {
-				return netrules.EgressPlan{}, fmt.Errorf("domain %q did not resolve to an IPv4 address", rule.Pattern)
-			}
+			addHostRule(kind, pattern, rule.Ports)
 		default:
 			return netrules.EgressPlan{}, fmt.Errorf("unsupported rule kind %q", rule.Kind)
 		}
@@ -234,19 +225,13 @@ func Compile(policy *dto.EgressPolicyDTO, resolver Resolver) (netrules.EgressPla
 	return plan, nil
 }
 
-// DefaultResolver resolves a hostname to its IPv4 addresses.
-func DefaultResolver(host string) ([]string, error) {
-	ips, err := net.LookupIP(host)
-	if err != nil {
-		return nil, err
+func clonePorts(ports []int) []int {
+	if ports == nil {
+		return nil
 	}
-	out := make([]string, 0, len(ips))
-	for _, ip := range ips {
-		if v4 := ip.To4(); v4 != nil {
-			out = append(out, v4.String())
-		}
-	}
-	return out, nil
+	out := make([]int, len(ports))
+	copy(out, ports)
+	return out
 }
 
 func splitList(value string) []string {

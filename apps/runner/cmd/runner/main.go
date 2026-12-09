@@ -130,13 +130,35 @@ func run() int {
 	defer netRulesManager.Stop()
 
 	egressManager, err := egress.NewManager(egress.ManagerConfig{
-		Logger:   logger,
-		StateDir: cfg.EgressStateDir,
-		Enforcer: netRulesManager,
+		Logger:        logger,
+		StateDir:      cfg.EgressStateDir,
+		Enforcer:      netRulesManager,
+		ProxyHTTPPort: cfg.EgressProxyHTTPPort,
+		ProxyTLSPort:  cfg.EgressProxyTLSPort,
 	})
 	if err != nil {
 		logger.Error("Failed to initialize egress manager", "error", err)
 		return 2
+	}
+
+	// Host-rule enforcement needs the transparent proxy; with enforcement off
+	// no listeners are opened and no nat rules are installed.
+	if cfg.EgressEnforcement == "shared" {
+		egressProxy := egress.NewProxy(egress.ProxyConfig{
+			Logger:   logger,
+			Registry: egressManager.Registry(),
+			HTTPPort: cfg.EgressProxyHTTPPort,
+			TLSPort:  cfg.EgressProxyTLSPort,
+		})
+		if err := egressProxy.Start(ctx); err != nil {
+			logger.Error("Failed to start egress proxy", "error", err)
+			return 2
+		}
+		defer func() {
+			if err := egressProxy.Close(); err != nil {
+				logger.Warn("Failed to close egress proxy", "error", err)
+			}
+		}()
 	}
 
 	daemonPath, err := daemon.WriteStaticBinary("daemon-amd64")
@@ -187,6 +209,25 @@ func run() int {
 	if err != nil {
 		logger.Error("Error creating Docker client wrapper", "error", err)
 		return 2
+	}
+
+	// A runner restart keeps the iptables chains (same pod netns) but loses the
+	// proxy's in-memory registry, so re-register and re-apply the persisted
+	// policies for containers that are still running.
+	if cfg.EgressEnforcement == "shared" {
+		if err := egressManager.Restore(ctx, func(sandboxID string) (string, string, bool) {
+			c, err := dockerClient.ContainerInspect(ctx, sandboxID)
+			if err != nil || c == nil || c.State == nil || !c.State.Running || c.ID == "" {
+				return "", "", false
+			}
+			ip := docker.GetContainerIpAddress(ctx, c)
+			if ip == "" {
+				return "", "", false
+			}
+			return c.ID[:12], ip, true
+		}); err != nil {
+			logger.Warn("Failed to restore egress policies", "error", err)
+		}
 	}
 
 	// Start Docker events monitor

@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/cognifyi/cogbox/runner/pkg/api/dto"
@@ -19,6 +20,11 @@ import (
 )
 
 const defaultStateDir = "/var/lib/cogbox/egress"
+
+const (
+	defaultProxyHTTPPort = 15001
+	defaultProxyTLSPort  = 15002
+)
 
 // Enforcer is the subset of netrules.NetRulesManager the manager needs. It is
 // an interface so policy persistence and lifecycle can be tested without root.
@@ -28,20 +34,24 @@ type Enforcer interface {
 }
 
 type ManagerConfig struct {
-	Logger   *slog.Logger
-	StateDir string
-	Enforcer Enforcer
-	Resolver Resolver
+	Logger        *slog.Logger
+	StateDir      string
+	Enforcer      Enforcer
+	ProxyHTTPPort int
+	ProxyTLSPort  int
 }
 
 // Manager compiles egress policies, applies them through the Enforcer and
-// persists them per sandbox so Start can reapply after a stop.
+// persists them per sandbox so Start can reapply after a stop. It also owns the
+// Registry the transparent proxy reads to resolve a source IP to a policy.
 type Manager struct {
-	logger   *slog.Logger
-	stateDir string
-	enforcer Enforcer
-	resolver Resolver
-	mu       sync.Mutex
+	logger        *slog.Logger
+	stateDir      string
+	enforcer      Enforcer
+	proxyHTTPPort int
+	proxyTLSPort  int
+	registry      *Registry
+	mu            sync.Mutex
 }
 
 func NewManager(cfg ManagerConfig) (*Manager, error) {
@@ -56,12 +66,27 @@ func NewManager(cfg ManagerConfig) (*Manager, error) {
 	if stateDir == "" {
 		stateDir = defaultStateDir
 	}
+	httpPort := cfg.ProxyHTTPPort
+	if httpPort == 0 {
+		httpPort = defaultProxyHTTPPort
+	}
+	tlsPort := cfg.ProxyTLSPort
+	if tlsPort == 0 {
+		tlsPort = defaultProxyTLSPort
+	}
 	return &Manager{
-		logger:   logger.With(slog.String("component", "egress_manager")),
-		stateDir: stateDir,
-		enforcer: cfg.Enforcer,
-		resolver: cfg.Resolver,
+		logger:        logger.With(slog.String("component", "egress_manager")),
+		stateDir:      stateDir,
+		enforcer:      cfg.Enforcer,
+		proxyHTTPPort: httpPort,
+		proxyTLSPort:  tlsPort,
+		registry:      NewRegistry(),
 	}, nil
+}
+
+// Registry returns the source-IP to policy registry shared with the proxy.
+func (m *Manager) Registry() *Registry {
+	return m.registry
 }
 
 // Apply compiles and applies the policy synchronously. An application or
@@ -80,10 +105,12 @@ func (m *Manager) Apply(ctx context.Context, sandboxID, chainKey, sourceIP strin
 		return errors.New("chain key is required")
 	}
 
-	plan, err := Compile(policy, m.resolver)
+	plan, err := Compile(policy)
 	if err != nil {
 		return err
 	}
+	plan.ProxyHTTPPort = m.proxyHTTPPort
+	plan.ProxyTLSPort = m.proxyTLSPort
 	if err := m.enforcer.SetEgressRules(chainKey, sourceIP, plan); err != nil {
 		return fmt.Errorf("apply egress rules for %s: %w", sandboxID, err)
 	}
@@ -94,6 +121,7 @@ func (m *Manager) Apply(ctx context.Context, sandboxID, chainKey, sourceIP strin
 	if err := m.save(sandboxID, policy); err != nil {
 		return fmt.Errorf("persist egress policy for %s: %w", sandboxID, err)
 	}
+	m.registry.Set(sandboxID, sourceIP, policy)
 	return nil
 }
 
@@ -126,6 +154,7 @@ func (m *Manager) Remove(sandboxID, chainKey string) error {
 			m.logger.Warn("Failed to remove egress rules", "sandboxId", sandboxID, "error", err)
 		}
 	}
+	m.registry.RemoveSandbox(sandboxID)
 	if err := os.Remove(m.policyPath(sandboxID)); err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -151,14 +180,63 @@ func (m *Manager) Reapply(ctx context.Context, sandboxID, chainKey, sourceIP str
 		return false, nil
 	}
 
-	plan, err := Compile(policy, m.resolver)
+	plan, err := Compile(policy)
 	if err != nil {
 		return true, err
 	}
+	plan.ProxyHTTPPort = m.proxyHTTPPort
+	plan.ProxyTLSPort = m.proxyTLSPort
 	if err := m.enforcer.SetEgressRules(chainKey, sourceIP, plan); err != nil {
 		return true, fmt.Errorf("reapply egress rules for %s: %w", sandboxID, err)
 	}
+	m.registry.Set(sandboxID, sourceIP, policy)
 	return true, nil
+}
+
+// Restore re-applies the persisted policies of containers that are already
+// running when the runner process starts. Iptables chains live in the pod
+// network namespace and survive a process restart, but the Registry does not:
+// without this the proxy would see redirected connections it cannot map to a
+// sandbox and deny every allowlisted domain. resolve reports the short
+// container ID (chain key) and current source IP, and ok=false for containers
+// that are not running.
+func (m *Manager) Restore(ctx context.Context, resolve func(sandboxID string) (chainKey, sourceIP string, ok bool)) error {
+	if resolve == nil {
+		return nil
+	}
+
+	entries, err := os.ReadDir(m.stateDir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		sandboxID := strings.TrimSuffix(entry.Name(), ".json")
+
+		policy, err := m.Get(sandboxID)
+		if err != nil {
+			m.logger.Warn("Skipping unreadable persisted egress policy", "sandboxId", sandboxID, "error", err)
+			continue
+		}
+		if policy == nil {
+			continue
+		}
+
+		chainKey, sourceIP, ok := resolve(sandboxID)
+		if !ok || sourceIP == "" {
+			continue
+		}
+		if _, err := m.Reapply(ctx, sandboxID, chainKey, sourceIP); err != nil {
+			m.logger.Warn("Failed to restore egress policy", "sandboxId", sandboxID, "error", err)
+		}
+	}
+	return nil
 }
 
 // Get returns the persisted policy, or (nil, nil) when none is stored.

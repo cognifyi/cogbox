@@ -36,5 +36,26 @@ func (manager *NetRulesManager) UnassignNetworkRules(name string) error {
 		}
 	}
 
+	// Egress host rules also install a same-named nat redirect chain. Removing
+	// its jump matters when a container disappears: an orphaned jump would send
+	// a future sandbox that reuses the address into the proxy. The chain itself
+	// is deleted by the orphan reconciler once nothing references it.
+	natRules, err := manager.ipt.List("nat", "PREROUTING")
+	if err != nil {
+		return swallowMissingRule(err)
+	}
+	for _, rule := range natRules {
+		if !strings.Contains(rule, chainName) {
+			continue
+		}
+		args, err := ParseRuleArguments(rule)
+		if err != nil {
+			continue
+		}
+		if err := swallowMissingRule(manager.ipt.Delete("nat", "PREROUTING", args...)); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }

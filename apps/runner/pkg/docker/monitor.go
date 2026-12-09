@@ -115,6 +115,7 @@ func (dm *DockerMonitor) monitorEvents() error {
 	// Reconnection established successfully
 	dm.reconcileNetworkRules("filter", "DOCKER-USER")
 	dm.reconcileNetworkRules("mangle", "PREROUTING")
+	dm.reconcileNetworkRules("nat", "PREROUTING")
 
 	for {
 		select {
@@ -293,8 +294,10 @@ func (dm *DockerMonitor) reconcilerLoop() {
 			dm.log.Debug("Reconciling network rules")
 			dm.reconcileNetworkRules("filter", "DOCKER-USER")
 			dm.reconcileNetworkRules("mangle", "PREROUTING")
+			dm.reconcileNetworkRules("nat", "PREROUTING")
 			dm.reconcileChains("filter")
 			dm.reconcileChains("mangle")
+			dm.reconcileChains("nat")
 		}
 	}
 }

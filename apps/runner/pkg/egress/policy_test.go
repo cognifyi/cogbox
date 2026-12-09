@@ -5,7 +5,6 @@
 package egress
 
 import (
-	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -49,18 +48,23 @@ func TestValidate(t *testing.T) {
 			wantErr: "not IPv4",
 		},
 		{
-			name: "domain_suffix rejected",
+			name: "valid domain_suffix",
 			policy: &dto.EgressPolicyDTO{Mode: ModeAllowlist, Rules: []dto.EgressRuleDTO{
-				{Kind: KindDomainSuffix, Pattern: "example.com"},
+				{Kind: KindDomainSuffix, Pattern: "example.com", Ports: []int{443}},
 			}},
-			wantErr: ErrDomainSuffixUnsupported,
 		},
 		{
-			name: "wildcard domain rejected",
+			name: "wildcard domain accepted",
 			policy: &dto.EgressPolicyDTO{Mode: ModeAllowlist, Rules: []dto.EgressRuleDTO{
 				{Kind: KindDomain, Pattern: "*.example.com"},
 			}},
-			wantErr: ErrDomainSuffixUnsupported,
+		},
+		{
+			name: "invalid domain_suffix",
+			policy: &dto.EgressPolicyDTO{Mode: ModeAllowlist, Rules: []dto.EgressRuleDTO{
+				{Kind: KindDomainSuffix, Pattern: "bad_host!"},
+			}},
+			wantErr: "invalid domain",
 		},
 		{
 			name: "invalid domain",
@@ -189,15 +193,6 @@ func TestEffectivePolicy(t *testing.T) {
 }
 
 func TestCompile(t *testing.T) {
-	resolver := func(host string) ([]string, error) {
-		switch host {
-		case "example.com":
-			return []string{"1.2.3.4", "::1", "1.2.3.4", "5.6.7.8"}, nil
-		default:
-			return nil, errors.New("nxdomain")
-		}
-	}
-
 	tests := []struct {
 		name    string
 		policy  *dto.EgressPolicyDTO
@@ -217,33 +212,51 @@ func TestCompile(t *testing.T) {
 			name: "cidr and domain",
 			policy: &dto.EgressPolicyDTO{Mode: ModeAllowlist, Rules: []dto.EgressRuleDTO{
 				{Kind: KindCIDR, Pattern: "10.0.0.1/8", Ports: []int{443}},
-				{Kind: KindDomain, Pattern: "example.com", Ports: []int{80, 443}},
+				{Kind: KindDomain, Pattern: "Example.com.", Ports: []int{80, 443}},
 			}},
-			want: netrules.EgressPlan{Mode: netrules.EgressModeAllowlist, Rules: []netrules.EgressRuleSpec{
-				{Dst: "10.0.0.0/8", Ports: []int{443}},
-				{Dst: "1.2.3.4/32", Ports: []int{80, 443}},
-				{Dst: "5.6.7.8/32", Ports: []int{80, 443}},
-			}},
+			want: netrules.EgressPlan{Mode: netrules.EgressModeAllowlist,
+				Rules: []netrules.EgressRuleSpec{
+					{Dst: "10.0.0.0/8", Ports: []int{443}},
+				},
+				HostRules: []netrules.EgressHostRule{
+					{Kind: KindDomain, Pattern: "example.com", Ports: []int{80, 443}},
+				},
+			},
 		},
 		{
-			name: "unresolvable domain fails closed",
-			policy: &dto.EgressPolicyDTO{Mode: ModeAllowlist, Rules: []dto.EgressRuleDTO{
-				{Kind: KindDomain, Pattern: "missing.example"},
-			}},
-			wantErr: "resolve domain",
-		},
-		{
-			name: "domain_suffix fails closed",
+			name: "domain_suffix lands in host rules",
 			policy: &dto.EgressPolicyDTO{Mode: ModeAllowlist, Rules: []dto.EgressRuleDTO{
 				{Kind: KindDomainSuffix, Pattern: "example.com"},
 			}},
-			wantErr: ErrDomainSuffixUnsupported,
+			want: netrules.EgressPlan{Mode: netrules.EgressModeAllowlist,
+				HostRules: []netrules.EgressHostRule{
+					{Kind: KindDomainSuffix, Pattern: "example.com"},
+				},
+			},
+		},
+		{
+			name: "wildcard domain normalizes to suffix",
+			policy: &dto.EgressPolicyDTO{Mode: ModeAllowlist, Rules: []dto.EgressRuleDTO{
+				{Kind: KindDomain, Pattern: "*.Example.com."},
+			}},
+			want: netrules.EgressPlan{Mode: netrules.EgressModeAllowlist,
+				HostRules: []netrules.EgressHostRule{
+					{Kind: KindDomainSuffix, Pattern: "example.com"},
+				},
+			},
+		},
+		{
+			name: "domain_port_other_than_80_443_fails",
+			policy: &dto.EgressPolicyDTO{Mode: ModeAllowlist, Rules: []dto.EgressRuleDTO{
+				{Kind: KindDomain, Pattern: "example.com", Ports: []int{3306}},
+			}},
+			wantErr: ErrDomainPortsUnsupported,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := Compile(tt.policy, resolver)
+			got, err := Compile(tt.policy)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("got %v, want error containing %q", err, tt.wantErr)

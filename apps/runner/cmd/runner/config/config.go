@@ -70,6 +70,8 @@ type Config struct {
 	MountKvmToAndroidSandbox           bool          `envconfig:"MOUNT_KVM_TO_ANDROID_SANDBOX" default:"false"`
 	EgressEnforcement                  string        `envconfig:"EGRESS_ENFORCEMENT" default:"off" validate:"oneof=off shared"`
 	EgressStateDir                     string        `envconfig:"EGRESS_STATE_DIR" default:"/var/lib/cogbox/egress"`
+	EgressProxyHTTPPort                int           `envconfig:"EGRESS_PROXY_HTTP_PORT" default:"15001" validate:"min=1,max=65535"`
+	EgressProxyTLSPort                 int           `envconfig:"EGRESS_PROXY_TLS_PORT" default:"15002" validate:"min=1,max=65535"`
 }
 
 var DEFAULT_API_PORT int = 8080
@@ -114,6 +116,10 @@ func GetConfig() (*Config, error) {
 
 	if config.ApiPort == 0 {
 		config.ApiPort = DEFAULT_API_PORT
+	}
+
+	if config.EgressProxyHTTPPort == config.EgressProxyTLSPort {
+		return nil, fmt.Errorf("EGRESS_PROXY_HTTP_PORT and EGRESS_PROXY_TLS_PORT must differ")
 	}
 
 	if config.Domain == "" {
