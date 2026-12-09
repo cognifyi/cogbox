@@ -62,6 +62,9 @@ func TestManagerApplyPersistAndReapply(t *testing.T) {
 	if got.Mode != netrules.EgressModeAllowlist || len(got.Rules) != 1 || got.Rules[0].Dst != "10.0.0.0/8" {
 		t.Fatalf("unexpected applied plan: %#v", got)
 	}
+	if got.ProxyHTTPPort != defaultProxyHTTPPort || got.ProxyTLSPort != defaultProxyTLSPort {
+		t.Fatalf("unexpected proxy ports: %#v", got)
+	}
 
 	stored, err := m.Get("sbx-1")
 	if err != nil {
@@ -114,7 +117,7 @@ func TestManagerApplyInvalidPolicyFailsBeforeEnforcer(t *testing.T) {
 	m := newTestManager(t, enforcer)
 
 	err := m.Apply(context.Background(), "abc", "abcchain", "172.17.0.2", &dto.EgressPolicyDTO{Mode: ModeAllowlist, Rules: []dto.EgressRuleDTO{
-		{Kind: KindDomainSuffix, Pattern: "example.com"},
+		{Kind: KindDomainSuffix, Pattern: "bad_host!"},
 	}})
 	if err == nil {
 		t.Fatalf("expected validation error")
@@ -177,5 +180,71 @@ func TestManagerPersistWithoutApply(t *testing.T) {
 	stored, err := m.Get("sbx-skipstart")
 	if err != nil || stored == nil || stored.Mode != ModeDeny {
 		t.Fatalf("expected persisted deny policy, got %#v err %v", stored, err)
+	}
+	if _, ok := m.Registry().Lookup("172.17.0.2"); ok {
+		t.Fatalf("Persist must not register a policy without a source IP")
+	}
+}
+
+func TestManagerRestoreRegistersRunningSandboxes(t *testing.T) {
+	enforcer := newFakeEnforcer()
+	m := newTestManager(t, enforcer)
+	ctx := context.Background()
+
+	policy := &dto.EgressPolicyDTO{Mode: ModeAllowlist, Rules: []dto.EgressRuleDTO{
+		{Kind: KindDomain, Pattern: "example.com", Ports: []int{443}},
+	}}
+	// Persisted by a previous process; the registry is empty after a restart.
+	if err := m.Persist("sbx-1", policy); err != nil {
+		t.Fatalf("Persist: %v", err)
+	}
+	if err := m.Persist("sbx-stopped", &dto.EgressPolicyDTO{Mode: ModeDeny}); err != nil {
+		t.Fatalf("Persist: %v", err)
+	}
+
+	err := m.Restore(ctx, func(sandboxID string) (string, string, bool) {
+		if sandboxID == "sbx-1" {
+			return "chain1", "172.17.0.2", true
+		}
+		return "", "", false
+	})
+	if err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+
+	registered, ok := m.Registry().Lookup("172.17.0.2")
+	if !ok || registered.Mode != ModeAllowlist || len(registered.Rules) != 1 {
+		t.Fatalf("expected restored policy in registry, got %#v ok=%v", registered, ok)
+	}
+	if len(enforcer.plans) != 1 {
+		t.Fatalf("expected exactly the running sandbox to be reapplied, got %#v", enforcer.plans)
+	}
+	if _, ok := enforcer.plans["chain1"]; !ok {
+		t.Fatalf("expected rules to be reapplied for the running sandbox")
+	}
+}
+
+func TestManagerRegistryLifecycle(t *testing.T) {
+	enforcer := newFakeEnforcer()
+	m := newTestManager(t, enforcer)
+	ctx := context.Background()
+
+	policy := &dto.EgressPolicyDTO{Mode: ModeAllowlist, Rules: []dto.EgressRuleDTO{
+		{Kind: KindDomain, Pattern: "example.com", Ports: []int{443}},
+	}}
+	if err := m.Apply(ctx, "sbx-1", "chain1", "172.17.0.2", policy); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+
+	registered, ok := m.Registry().Lookup("172.17.0.2")
+	if !ok || registered.Mode != ModeAllowlist || len(registered.Rules) != 1 {
+		t.Fatalf("expected policy in registry, got %#v ok=%v", registered, ok)
+	}
+
+	if err := m.Remove("sbx-1", "chain1"); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if _, ok := m.Registry().Lookup("172.17.0.2"); ok {
+		t.Fatalf("Remove must unregister the sandbox policy")
 	}
 }

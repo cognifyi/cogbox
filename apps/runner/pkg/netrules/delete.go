@@ -38,5 +38,11 @@ func (manager *NetRulesManager) DeleteNetworkRules(name string) error {
 
 	// Then delete the chain and all its rules. A missing chain means the rules
 	// were already torn down; treat it as success so cleanup is idempotent.
-	return swallowMissingRule(manager.ipt.ClearAndDeleteChain("filter", chainName))
+	if err := swallowMissingRule(manager.ipt.ClearAndDeleteChain("filter", chainName)); err != nil {
+		return err
+	}
+
+	// Egress host rules install a same-named nat redirect chain; remove it too.
+	// Missing chains/rules are swallowed, so non-egress sandboxes are unaffected.
+	return manager.removeEgressNATLocked(chainName)
 }
