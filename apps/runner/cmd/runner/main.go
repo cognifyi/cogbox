@@ -21,6 +21,7 @@ import (
 	"github.com/cognifyi/cogbox/runner/pkg/cache"
 	"github.com/cognifyi/cogbox/runner/pkg/daemon"
 	"github.com/cognifyi/cogbox/runner/pkg/docker"
+	"github.com/cognifyi/cogbox/runner/pkg/egress"
 	"github.com/cognifyi/cogbox/runner/pkg/netrules"
 	"github.com/cognifyi/cogbox/runner/pkg/runner"
 	"github.com/cognifyi/cogbox/runner/pkg/runner/v2/executor"
@@ -128,6 +129,16 @@ func run() int {
 	}
 	defer netRulesManager.Stop()
 
+	egressManager, err := egress.NewManager(egress.ManagerConfig{
+		Logger:   logger,
+		StateDir: cfg.EgressStateDir,
+		Enforcer: netRulesManager,
+	})
+	if err != nil {
+		logger.Error("Failed to initialize egress manager", "error", err)
+		return 2
+	}
+
 	daemonPath, err := daemon.WriteStaticBinary("daemon-amd64")
 	if err != nil {
 		logger.Error("Error writing daemon binary", "error", err)
@@ -170,6 +181,8 @@ func run() int {
 		InterSandboxNetworkEnabled:   cfg.InterSandboxNetworkEnabled,
 		GpuEnabled:                   cfg.GpuEnabled,
 		MountKvmToAndroidSandbox:     cfg.MountKvmToAndroidSandbox,
+		EgressEnforcement:            cfg.EgressEnforcement,
+		EgressManager:                egressManager,
 	})
 	if err != nil {
 		logger.Error("Error creating Docker client wrapper", "error", err)

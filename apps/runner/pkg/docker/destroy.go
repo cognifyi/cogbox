@@ -32,9 +32,19 @@ func (d *DockerClient) Destroy(ctx context.Context, containerId string) error {
 	// and the normal success paths. Skipped only when we bail with a hard
 	// error and the container is still around, so a retry can finish cleanup.
 	teardownLinkNetwork := false
+	// Chain names are keyed by the short container ID; the policy file by the
+	// stable sandbox key (containerId). Inspect fills chainKey when available.
+	chainKey := ""
 	defer func() {
 		if !teardownLinkNetwork {
 			return
+		}
+		// Best effort: chains and persisted policy must not leak once the
+		// container is gone. Works in both enforcement modes.
+		if d.egressManager != nil {
+			if err := d.egressManager.Remove(containerId, chainKey); err != nil {
+				d.logger.WarnContext(ctx, "Failed to remove sandbox egress policy", "sandboxId", containerId, "error", err)
+			}
 		}
 		if err := d.teardownOwnedLinkNetwork(ctx, containerId); err != nil {
 			d.logger.WarnContext(ctx, "Failed to teardown owned link network", "sandboxId", containerId, "error", err)
@@ -48,6 +58,9 @@ func (d *DockerClient) Destroy(ctx context.Context, containerId string) error {
 	}
 
 	ct, err := d.ContainerInspect(ctx, containerId)
+	if err == nil {
+		chainKey = ct.ID[:12]
+	}
 	if err != nil {
 		if common_errors.IsNotFoundError(err) {
 			teardownLinkNetwork = true

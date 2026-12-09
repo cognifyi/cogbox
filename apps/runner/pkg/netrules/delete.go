@@ -36,6 +36,7 @@ func (manager *NetRulesManager) DeleteNetworkRules(name string) error {
 		}
 	}
 
-	// Then delete the chain and all its rules
-	return manager.ipt.ClearAndDeleteChain("filter", chainName)
+	// Then delete the chain and all its rules. A missing chain means the rules
+	// were already torn down; treat it as success so cleanup is idempotent.
+	return swallowMissingRule(manager.ipt.ClearAndDeleteChain("filter", chainName))
 }
