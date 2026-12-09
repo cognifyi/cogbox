@@ -23,6 +23,15 @@ func (d *DockerClient) RecoverSandbox(ctx context.Context, sandboxId string, rec
 		return fmt.Errorf("unable to deduce recovery type from error reason: %s, backup error reason: %s", recoverDto.ErrorReason, recoverDto.BackupErrorReason)
 	}
 
+	if d.egressEnforced() {
+		// Recovery recreates the container under a new ID; persist the caller's
+		// policy under the stable sandbox key so the next Start reapplies it.
+		if err := d.persistEgressPolicy(sandboxId, recoverDto.EgressPolicy,
+			legacyEgressPolicy(recoverDto.NetworkBlockAll, recoverDto.NetworkAllowList, nil)); err != nil {
+			return err
+		}
+	}
+
 	switch recoveryType {
 	case models.RecoveryTypeStorageExpansion:
 		return d.RecoverFromStorageLimit(ctx, sandboxId, float64(recoverDto.StorageQuota), recoverDto.Registry)

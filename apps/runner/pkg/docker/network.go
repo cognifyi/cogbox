@@ -34,23 +34,36 @@ func (d *DockerClient) UpdateNetworkSettings(ctx context.Context, containerId st
 		hasAllowList = allowListTrimmed != ""
 	}
 
-	switch {
-	case blockAll:
-		err = d.netRulesManager.SetNetworkRules(containerShortId, ipAddress, "")
-	case hasAllowList:
-		err = d.netRulesManager.SetNetworkRules(containerShortId, ipAddress, allowListTrimmed)
-	case updateNetworkSettingsDto.NetworkBlockAll != nil && !*updateNetworkSettingsDto.NetworkBlockAll && !hasAllowList:
-		// Restore general outbound access (clear Cogbox filter rules for this sandbox)
-		err = d.netRulesManager.DeleteNetworkRules(containerShortId)
-	case updateNetworkSettingsDto.NetworkAllowList != nil && !hasAllowList:
-		// Explicit empty allow list: treat as open network
-		err = d.netRulesManager.DeleteNetworkRules(containerShortId)
-	default:
-		// No applicable filter change
-		err = nil
-	}
-	if err != nil {
-		return err
+	if d.egressEnforced() {
+		// Only a request that carries an egress decision may replace the stored
+		// policy; e.g. a bare `networkLimitEgress` update must not downgrade an
+		// existing allowlist to default-deny.
+		if hasEgressIntent(updateNetworkSettingsDto.EgressPolicy, updateNetworkSettingsDto.NetworkBlockAll,
+			updateNetworkSettingsDto.NetworkAllowList, updateNetworkSettingsDto.DomainAllowList) {
+			legacy := legacyEgressPolicy(updateNetworkSettingsDto.NetworkBlockAll, updateNetworkSettingsDto.NetworkAllowList, updateNetworkSettingsDto.DomainAllowList)
+			if err := d.applyEgressPolicy(ctx, containerId, containerShortId, ipAddress, updateNetworkSettingsDto.EgressPolicy, legacy); err != nil {
+				return err
+			}
+		}
+	} else {
+		switch {
+		case blockAll:
+			err = d.netRulesManager.SetNetworkRules(containerShortId, ipAddress, "")
+		case hasAllowList:
+			err = d.netRulesManager.SetNetworkRules(containerShortId, ipAddress, allowListTrimmed)
+		case updateNetworkSettingsDto.NetworkBlockAll != nil && !*updateNetworkSettingsDto.NetworkBlockAll && !hasAllowList:
+			// Restore general outbound access (clear Cogbox filter rules for this sandbox)
+			err = d.netRulesManager.DeleteNetworkRules(containerShortId)
+		case updateNetworkSettingsDto.NetworkAllowList != nil && !hasAllowList:
+			// Explicit empty allow list: treat as open network
+			err = d.netRulesManager.DeleteNetworkRules(containerShortId)
+		default:
+			// No applicable filter change
+			err = nil
+		}
+		if err != nil {
+			return err
+		}
 	}
 
 	if updateNetworkSettingsDto.NetworkLimitEgress != nil && *updateNetworkSettingsDto.NetworkLimitEgress {

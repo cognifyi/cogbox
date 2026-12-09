@@ -4,6 +4,20 @@
 
 package dto
 
+// EgressPolicyDTO is the runner-level (L2) egress policy for a sandbox. When
+// present it takes precedence over the legacy networkBlockAll/networkAllowList/
+// domainAllowList fields.
+type EgressPolicyDTO struct {
+	Mode  string          `json:"mode"` // deny | allowlist | allow_all
+	Rules []EgressRuleDTO `json:"rules"`
+} //	@name	EgressPolicyDTO
+
+type EgressRuleDTO struct {
+	Kind    string `json:"kind"` // domain | domain_suffix | cidr
+	Pattern string `json:"pattern"`
+	Ports   []int  `json:"ports,omitempty"` // empty = any port
+} //	@name	EgressRuleDTO
+
 type CreateSandboxDTO struct {
 	Id string `json:"id" validate:"required"`
 	// Name is the human-readable sandbox name. When present, it is used as the
@@ -25,6 +39,7 @@ type CreateSandboxDTO struct {
 	NetworkBlockAll  *bool             `json:"networkBlockAll,omitempty"`
 	NetworkAllowList *string           `json:"networkAllowList,omitempty"`
 	DomainAllowList  *string           `json:"domainAllowList,omitempty"`
+	EgressPolicy     *EgressPolicyDTO  `json:"egressPolicy,omitempty"`
 	Metadata         map[string]string `json:"metadata,omitempty"`
 	AuthToken        *string           `json:"authToken,omitempty"`
 	OtelEndpoint     *string           `json:"otelEndpoint,omitempty"`
@@ -58,10 +73,11 @@ type ResizeSandboxDTO struct {
 } //	@name	ResizeSandboxDTO
 
 type UpdateNetworkSettingsDTO struct {
-	NetworkBlockAll    *bool   `json:"networkBlockAll,omitempty"`
-	NetworkAllowList   *string `json:"networkAllowList,omitempty"`
-	DomainAllowList    *string `json:"domainAllowList,omitempty"`
-	NetworkLimitEgress *bool   `json:"networkLimitEgress,omitempty"`
+	NetworkBlockAll    *bool            `json:"networkBlockAll,omitempty"`
+	NetworkAllowList   *string          `json:"networkAllowList,omitempty"`
+	DomainAllowList    *string          `json:"domainAllowList,omitempty"`
+	EgressPolicy       *EgressPolicyDTO `json:"egressPolicy,omitempty"`
+	NetworkLimitEgress *bool            `json:"networkLimitEgress,omitempty"`
 } //	@name	UpdateNetworkSettingsDTO
 
 type RecoverSandboxDTO struct {
@@ -77,6 +93,7 @@ type RecoverSandboxDTO struct {
 	Volumes          []VolumeDTO       `json:"volumes,omitempty"`
 	NetworkBlockAll  *bool             `json:"networkBlockAll,omitempty"`
 	NetworkAllowList *string           `json:"networkAllowList,omitempty"`
+	EgressPolicy     *EgressPolicyDTO  `json:"egressPolicy,omitempty"`
 	// At least one of ErrorReason or BackupErrorReason must yield a recovery type; both are optional.
 	ErrorReason       string       `json:"errorReason,omitempty"`
 	BackupErrorReason string       `json:"backupErrorReason,omitempty"`

@@ -68,6 +68,8 @@ type Config struct {
 	BuildEngine                        string        `envconfig:"BUILD_ENGINE" default:"buildkit" validate:"oneof=buildkit legacy"`
 	ForceSnapshotRemoval               bool          `envconfig:"FORCE_SNAPSHOT_REMOVAL" default:"true"`
 	MountKvmToAndroidSandbox           bool          `envconfig:"MOUNT_KVM_TO_ANDROID_SANDBOX" default:"false"`
+	EgressEnforcement                  string        `envconfig:"EGRESS_ENFORCEMENT" default:"off" validate:"oneof=off shared"`
+	EgressStateDir                     string        `envconfig:"EGRESS_STATE_DIR" default:"/var/lib/cogbox/egress"`
 }
 
 var DEFAULT_API_PORT int = 8080

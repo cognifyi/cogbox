@@ -86,6 +86,13 @@ func (d *DockerClient) Create(ctx context.Context, sandboxDto dto.CreateSandboxD
 			return "", "", errors.New("sandbox IP not found? Is the sandbox started?")
 		}
 
+		if d.egressEnforced() {
+			if err := d.applyEgressPolicy(ctx, sandboxDto.Id, c.ID[:12], containerIP, sandboxDto.EgressPolicy,
+				legacyEgressPolicy(sandboxDto.NetworkBlockAll, sandboxDto.NetworkAllowList, sandboxDto.DomainAllowList)); err != nil {
+				return "", "", err
+			}
+		}
+
 		// Android-device sandboxes do not run the cogbox daemon; their readiness is
 		// signaled by the ADB port accepting TCP connections. Match Start's behavior
 		// by branching on the inspected container label rather than the DTO.
@@ -121,9 +128,20 @@ func (d *DockerClient) Create(ctx context.Context, sandboxDto dto.CreateSandboxD
 				metadata["volumes"] = string(volumesJSON)
 			}
 		}
-		_, daemonVersion, err := d.Start(ctx, sandboxDto.Id, sandboxDto.AuthToken, metadata)
+		runningContainer, daemonVersion, err := d.Start(ctx, sandboxDto.Id, sandboxDto.AuthToken, metadata)
 		if err != nil {
 			return "", "", err
+		}
+
+		if d.egressEnforced() {
+			containerIP := GetContainerIpAddress(ctx, runningContainer)
+			if containerIP == "" {
+				return "", "", errors.New("sandbox IP not found? Is the sandbox started?")
+			}
+			if err := d.applyEgressPolicy(ctx, sandboxDto.Id, runningContainer.ID[:12], containerIP, sandboxDto.EgressPolicy,
+				legacyEgressPolicy(sandboxDto.NetworkBlockAll, sandboxDto.NetworkAllowList, sandboxDto.DomainAllowList)); err != nil {
+				return "", "", err
+			}
 		}
 
 		return sandboxDto.Id, daemonVersion, nil
@@ -196,6 +214,14 @@ func (d *DockerClient) Create(ctx context.Context, sandboxDto dto.CreateSandboxD
 	if err != nil {
 		// Container already exists and is being created by another process
 		if errdefs.IsConflict(err) {
+			// Another process owns the create; persist the policy so the
+			// winner's (or a later) Start reapplies enforcement.
+			if d.egressEnforced() {
+				if perr := d.persistEgressPolicy(sandboxDto.Id, sandboxDto.EgressPolicy,
+					legacyEgressPolicy(sandboxDto.NetworkBlockAll, sandboxDto.NetworkAllowList, sandboxDto.DomainAllowList)); perr != nil {
+					return "", "", perr
+				}
+			}
 			return sandboxDto.Id, "", nil
 		}
 		return "", "", err
@@ -229,6 +255,13 @@ func (d *DockerClient) Create(ctx context.Context, sandboxDto dto.CreateSandboxD
 
 	// Skip starting the container if explicitly requested
 	if sandboxDto.SkipStart != nil && *sandboxDto.SkipStart {
+		// No IP yet, so only persist; Start reapplies once the sandbox runs.
+		if d.egressEnforced() {
+			if err := d.persistEgressPolicy(sandboxDto.Id, sandboxDto.EgressPolicy,
+				legacyEgressPolicy(sandboxDto.NetworkBlockAll, sandboxDto.NetworkAllowList, sandboxDto.DomainAllowList)); err != nil {
+				return "", "", err
+			}
+		}
 		return c.ID, "", nil
 	}
 
@@ -240,7 +273,12 @@ func (d *DockerClient) Create(ctx context.Context, sandboxDto dto.CreateSandboxD
 	containerShortId := runningContainer.ID[:12]
 
 	ip := GetContainerIpAddress(ctx, runningContainer)
-	if sandboxDto.NetworkBlockAll != nil && *sandboxDto.NetworkBlockAll {
+	if d.egressEnforced() {
+		if err := d.applyEgressPolicy(ctx, sandboxDto.Id, containerShortId, ip, sandboxDto.EgressPolicy,
+			legacyEgressPolicy(sandboxDto.NetworkBlockAll, sandboxDto.NetworkAllowList, sandboxDto.DomainAllowList)); err != nil {
+			return "", "", err
+		}
+	} else if sandboxDto.NetworkBlockAll != nil && *sandboxDto.NetworkBlockAll {
 		go func() {
 			err = d.netRulesManager.SetNetworkRules(containerShortId, ip, "")
 			if err != nil {

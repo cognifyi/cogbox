@@ -14,6 +14,7 @@ import (
 	"github.com/cognifyi/cogbox/common-go/pkg/utils"
 	"github.com/cognifyi/cogbox/runner/pkg/cache"
 	"github.com/cognifyi/cogbox/runner/pkg/common"
+	"github.com/cognifyi/cogbox/runner/pkg/egress"
 	"github.com/cognifyi/cogbox/runner/pkg/netrules"
 	"github.com/docker/docker/api/types/network"
 	"github.com/docker/docker/api/types/system"
@@ -48,6 +49,8 @@ type DockerClientConfig struct {
 	InterSandboxNetworkEnabled   bool
 	GpuEnabled                   bool
 	MountKvmToAndroidSandbox     bool
+	EgressEnforcement            string
+	EgressManager                *egress.Manager
 }
 
 func NewDockerClient(ctx context.Context, config DockerClientConfig) (*DockerClient, error) {
@@ -76,6 +79,10 @@ func NewDockerClient(ctx context.Context, config DockerClientConfig) (*DockerCli
 	if config.BackupTimeoutMin <= 0 {
 		logger.Warn("Invalid backup timeout value. Using default value of 60 minutes")
 		config.BackupTimeoutMin = 60
+	}
+
+	if config.EgressEnforcement == "shared" && config.EgressManager == nil {
+		return nil, fmt.Errorf("EGRESS_ENFORCEMENT=shared requires an egress manager")
 	}
 
 	var info system.Info
@@ -170,6 +177,8 @@ func NewDockerClient(ctx context.Context, config DockerClientConfig) (*DockerCli
 		gpuAllocator:                 newGpuAllocator(gpuCount),
 		filesystem:                   filesystem,
 		mountKvmToAndroidSandbox:     config.MountKvmToAndroidSandbox,
+		egressEnforcement:            config.EgressEnforcement,
+		egressManager:                config.EgressManager,
 	}, nil
 }
 
@@ -229,4 +238,11 @@ type DockerClient struct {
 	gpuType                      string
 	gpuAllocator                 *gpuAllocator
 	mountKvmToAndroidSandbox     bool
+	egressEnforcement            string
+	egressManager                *egress.Manager
+}
+
+// egressEnforced reports whether the runner-level egress policy layer is active.
+func (d *DockerClient) egressEnforced() bool {
+	return d.egressEnforcement == "shared" && d.egressManager != nil
 }

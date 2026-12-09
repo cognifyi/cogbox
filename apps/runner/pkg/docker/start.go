@@ -38,6 +38,12 @@ func (d *DockerClient) Start(ctx context.Context, containerId string, authToken 
 			return nil, "", errors.New("sandbox IP not found? Is the sandbox started?")
 		}
 
+		if d.egressEnforced() {
+			if _, err := d.egressManager.Reapply(ctx, containerId, c.ID[:12], containerIP); err != nil {
+				return nil, "", err
+			}
+		}
+
 		if isAndroidDeviceContainer(c) {
 			if err := d.waitForAdbRunning(ctx, containerIP); err != nil {
 				return nil, "", err
@@ -78,6 +84,12 @@ func (d *DockerClient) Start(ctx context.Context, containerId string, authToken 
 	containerIP := GetContainerIpAddress(ctx, runningContainer)
 	if containerIP == "" {
 		return nil, "", errors.New("sandbox IP not found? Is the sandbox started?")
+	}
+
+	if d.egressEnforced() {
+		if _, err := d.egressManager.Reapply(ctx, containerId, runningContainer.ID[:12], containerIP); err != nil {
+			return nil, "", err
+		}
 	}
 
 	// Android-device sandboxes do not run the cogbox daemon. Readiness is signaled by
