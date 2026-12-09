@@ -19,7 +19,13 @@ import { Not, Repository, LessThan, In, JsonContains, FindOptionsWhere, ILike } 
 import { Sandbox } from '../entities/sandbox.entity'
 import { SandboxFork } from '../entities/sandbox-fork.entity'
 import { CreateSandboxDto } from '../dto/create-sandbox.dto'
-import { EgressPolicyDto, EgressPolicyMode, EgressPolicyRuleDto, EgressRuleKind } from '../dto/egress-policy.dto'
+import {
+  EgressPolicyDto,
+  EgressPolicyMode,
+  EgressPolicyRuleDto,
+  EgressRuleKind,
+  MAX_EGRESS_RULES,
+} from '../dto/egress-policy.dto'
 import { CreateSandboxSnapshotDto } from '../dto/create-sandbox-snapshot.dto'
 import { ForkSandboxDto } from '../dto/fork-sandbox.dto'
 import { ResizeSandboxDto } from '../dto/resize-sandbox.dto'
@@ -3377,9 +3383,18 @@ export class SandboxService {
     }
 
     const rules: EgressPolicyRuleDto[] = []
+    const seen = new Set<string>()
+    const addRule = (rule: EgressPolicyRuleDto) => {
+      const key = `${rule.kind}:${rule.pattern}`
+      if (!seen.has(key)) {
+        seen.add(key)
+        rules.push(rule)
+      }
+    }
+
     for (const cidr of (networkAllowList ?? '').split(',').map((item) => item.trim())) {
       if (cidr) {
-        rules.push({ kind: EgressRuleKind.CIDR, pattern: cidr })
+        addRule({ kind: EgressRuleKind.CIDR, pattern: cidr })
       }
     }
     for (const domain of (domainAllowList ?? '').split(',').map((item) => item.trim())) {
@@ -3387,10 +3402,19 @@ export class SandboxService {
         continue
       }
       if (domain.startsWith('*.')) {
-        rules.push({ kind: EgressRuleKind.DOMAIN_SUFFIX, pattern: domain.slice(2) })
+        addRule({ kind: EgressRuleKind.DOMAIN_SUFFIX, pattern: domain.slice(2) })
       } else {
-        rules.push({ kind: EgressRuleKind.DOMAIN, pattern: domain })
+        addRule({ kind: EgressRuleKind.DOMAIN, pattern: domain })
       }
+    }
+
+    // The runner rejects a policy with more rules than this, which would leave
+    // the sandbox with no API path back to a legacy configuration.
+    if (rules.length > MAX_EGRESS_RULES) {
+      throw new BadRequestError(
+        `The sandbox's legacy network settings produce ${rules.length} egress rules, more than the ${MAX_EGRESS_RULES} allowed. ` +
+          'Trim networkAllowList/domainAllowList in the same request, or set an explicit egressPolicy.',
+      )
     }
 
     if (rules.length > 0) {

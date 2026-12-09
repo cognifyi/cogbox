@@ -38,8 +38,9 @@ export class UpdateSandboxNetworkSettingsDto {
   @ApiPropertyOptional({
     description:
       'Per-sandbox egress policy. Enforced only when the runner has egress enforcement enabled. ' +
-      'When set it takes precedence over networkBlockAll, networkAllowList and domainAllowList, so they cannot be ' +
-      'changed in the same request; send null to drop the policy and fall back to the legacy fields.',
+      'When set it takes precedence over networkBlockAll, networkAllowList and domainAllowList, so a non-null policy ' +
+      'cannot be combined with them in one request. Send null to drop the policy and fall back to the legacy ' +
+      'fields; null may be combined with a legacy-field update to clear both in one request.',
     type: EgressPolicyDto,
     nullable: true,
   })

@@ -43,20 +43,28 @@ export const MAX_EGRESS_PORTS_PER_RULE = 15
 
 const HOST_LABEL = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/
 
+// Strict so the API accepts exactly what net.ParseCIDR does: no empty prefix,
+// no sign/float/hex prefixes, and no leading-zero octets (Go rejects those).
+const IPV4_CIDR = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(0|[1-9]\d?)$/
+
 function isValidIPv4Cidr(value: string): boolean {
-  const [address, prefix, ...rest] = value.split('/')
-  if (rest.length > 0 || prefix === undefined) {
+  const match = IPV4_CIDR.exec(value)
+  if (!match) {
     return false
   }
-  const bits = Number(prefix)
-  if (!Number.isInteger(bits) || bits < 0 || bits > 32) {
+  if (Number(match[5]) > 32) {
     return false
   }
-  const octets = address.split('.')
-  if (octets.length !== 4) {
-    return false
+  for (let i = 1; i <= 4; i++) {
+    const octet = match[i]
+    if (octet.length > 1 && octet.startsWith('0')) {
+      return false
+    }
+    if (Number(octet) > 255) {
+      return false
+    }
   }
-  return octets.every((octet) => /^\d{1,3}$/.test(octet) && Number(octet) <= 255)
+  return true
 }
 
 function isValidHostname(value: string): boolean {
